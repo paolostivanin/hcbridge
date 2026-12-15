@@ -1105,6 +1105,13 @@ func (b *Bridge) PublishLink(state hc.LinkState, since time.Time, powerCycleNeed
 	}
 }
 
+// MQTTConnected reports whether the broker connection is open right now,
+// not merely being retried. cli is set once, by Connect, before the
+// controller (and so the health endpoint) starts.
+func (b *Bridge) MQTTConnected() bool {
+	return b.cli != nil && b.cli.IsConnectionOpen()
+}
+
 // SetLink publishes whether the bridge has a live session with the hob.
 // Data entities use it as a second availability topic, so HA shows them as
 // unavailable instead of silently frozen while the bridge is blind.

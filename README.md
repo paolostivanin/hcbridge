@@ -25,6 +25,7 @@ cloud at runtime, no API quota, no OAuth. Version 2.1.0 (`hcbridge --version`).
 8. [Operation](#8-operation)
    - [8.1 Modes](#81-modes)
    - [8.2 Resilience](#82-resilience)
+   - [8.3 Health endpoint](#83-health-endpoint)
 9. [Home Assistant automations](#9-home-assistant-automations)
 10. [MQTT topics](#10-mqtt-topics)
 11. [Development](#11-development)
@@ -177,7 +178,8 @@ against the same hob, and do not probe its port 80 with nc or curl.
 
 Give the hob a DHCP reservation. The bridge dials that IP on TCP port 80; it
 does not use mDNS, so the hob may be on another VLAN as long as the bridge's
-TCP connection and the hob's replies are allowed.
+TCP connection and the hob's replies are allowed. With `health.listen` set,
+the monitor must also reach that TCP port on the bridge.
 
 ### 5.2 Profile
 
@@ -288,6 +290,7 @@ version, then "connected to ... appliance <version>, network module
 | `mqtt.discovery_topic` | `homeassistant` | HA's discovery prefix |
 | `mqtt.tls`, `mqtt.ca_file` | `false`, - | TLS 1.2+ to the broker; CA for its certificate |
 | `link.power_cycle_after` | `30m` (min `1m`) | HTTP 503 refusals with no session in between before `power_cycle_needed` turns on |
+| `health.listen` | - (off) | `[host]:port` of the read-only `GET /health` endpoint, e.g. `:8080` (see [8.3](#83-health-endpoint)) |
 | `state_dir` | `/var/lib/hcbridge` | device ID, lock, link episode, device info, liveness file |
 | `logfile` | stdout | log file (rotated); empty logs to stdout |
 | `log_level` | `INFO` | `DEBUG`, `INFO`, `WARN` or `ERROR` |
@@ -380,6 +383,25 @@ Update anything in HA that used the removed entities
   not stop that file being refreshed: a restart would not help.
 - **Logs**: lumberjack rotation, 5 MB x 7 backups x 14 days, gzip. The
   profile key never appears in logs or recordings.
+
+### 8.3 Health endpoint
+
+With `health.listen` set (for example `:8080`), the bridge answers
+`GET /health`:
+
+```json
+{"status":"ok","version":"2.2.0","mqtt_connected":true,"link_online":true,
+ "link_state":"connected","link_since":"2026-12-15T15:06:21Z","power_cycle_needed":false}
+```
+
+`status` is `ok` while the broker connection is open and the `link` topic is
+`online`, i.e. HA has the hob's data (a reconnect inside the 30 s grace stays
+`ok`), and `degraded` otherwise. The reply is HTTP 200 either way, so a
+monitor such as Uptime Kuma can check `status == ok` with a JSON query and
+still show which part failed. `link_state`, `link_since` and
+`power_cycle_needed` are the values of the topics of the same name. There are
+no other routes. If the port cannot be bound, the bridge logs a warning and
+runs without the endpoint.
 
 ## 9. Home Assistant automations
 
@@ -490,6 +512,7 @@ There are no command topics.
 │   ├── main.go                   flags and modes
 │   ├── config.go                 YAML config and validation
 │   ├── controller.go             main loop: client events to the bridge, link monitor, heartbeat
+│   ├── health.go                 optional GET /health for a monitor
 │   ├── link.go                   the power_cycle_needed latch
 │   ├── state.go                  device ID, lock, device.json, link.json
 │   ├── mqttbridge.go             MQTT connection, values to topics, zone and timer logic
@@ -544,6 +567,9 @@ staticcheck, govulncheck, and the end-to-end test in a second job.
   `homeconnect/<slug>/#` and `homeassistant/+/hcbridge_<slug>/#`.
 - The MQTT client ID defaults to `hcbridge-<hostname>`; it must be unique per
   running bridge because the session is persistent.
+- `health.listen` opens a plain-HTTP, unauthenticated, read-only endpoint
+  that shows only the version and the connection states. `:port` listens on
+  every interface; give a host address to narrow it.
 
 ## 13. Credits
 

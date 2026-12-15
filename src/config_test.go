@@ -35,10 +35,26 @@ func TestConfigRejects(t *testing.T) {
 		"ca without tls":        testConfigBase + "mqtt:\n  ca_file: /x.pem\n",
 		"bad log level":         testConfigBase + "log_level: LOUD\n",
 		"power cycle too short": testConfigBase + "link:\n  power_cycle_after: 10s\n",
+		"health without port":   testConfigBase + "health:\n  listen: '8080'\n",
+		"health random port":    testConfigBase + "health:\n  listen: ':0'\n",
+		"health port too big":   testConfigBase + "health:\n  listen: ':70000'\n",
+		"health named port":     testConfigBase + "health:\n  listen: ':http'\n",
 	}
 	for name, y := range cases {
 		if _, err := parseConfig([]byte(y)); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestConfigHealthListen(t *testing.T) {
+	c, err := parseConfig([]byte(testConfigBase))
+	if err != nil || c.Health.Listen != "" {
+		t.Fatalf("default: %q %v (want off)", c.Health.Listen, err)
+	}
+	for _, l := range []string{":8080", "127.0.0.1:8080", "[::1]:8080", "bridge.lan:8080"} {
+		if _, err := parseConfig([]byte(testConfigBase + "health:\n  listen: '" + l + "'\n")); err != nil {
+			t.Errorf("%s: %v", l, err)
 		}
 	}
 }
@@ -68,6 +84,8 @@ mqtt:
   discovery_topic: homeassistant
 link:
   power_cycle_after: 30m
+health:
+  listen: ":8080"
 state_dir: /var/lib/hcbridge
 logfile: "/var/log/hcbridge/hcbridge.log"
 log_level: "INFO"
@@ -76,8 +94,8 @@ log_level: "INFO"
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.MQTT.ClientID != "hcbridge" || c.Appliance.Host != "192.168.30.23" {
-		t.Errorf("explicit values overridden: %q %q", c.MQTT.ClientID, c.Appliance.Host)
+	if c.MQTT.ClientID != "hcbridge" || c.Appliance.Host != "192.168.30.23" || c.Health.Listen != ":8080" {
+		t.Errorf("explicit values overridden: %q %q %q", c.MQTT.ClientID, c.Appliance.Host, c.Health.Listen)
 	}
 }
 

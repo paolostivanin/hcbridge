@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,6 +41,13 @@ type Config struct {
 		// kinds don't restart the clock) before power_cycle_needed turns on.
 		PowerCycleAfter time.Duration `yaml:"power_cycle_after"`
 	} `yaml:"link"`
+
+	Health struct {
+		// Listen: address of the read-only GET /health endpoint for an
+		// external monitor, e.g. ":8080". Empty (the default) starts no
+		// HTTP server.
+		Listen string `yaml:"listen"`
+	} `yaml:"health"`
 
 	StateDirectory string `yaml:"state_dir"`
 
@@ -142,6 +151,13 @@ func (c *Config) validate() error {
 	}
 	if c.Link.PowerCycleAfter < time.Minute {
 		errs = append(errs, fmt.Sprintf("link.power_cycle_after must be at least 1m, got %s", c.Link.PowerCycleAfter))
+	}
+	if l := c.Health.Listen; l != "" {
+		// A fixed port: a monitor cannot find a random one (":0").
+		_, port, err := net.SplitHostPort(l)
+		if p, perr := strconv.Atoi(port); err != nil || perr != nil || p < 1 || p > 65535 {
+			errs = append(errs, fmt.Sprintf("health.listen must be [host]:port with a port from 1 to 65535, got %q", l))
+		}
 	}
 	switch strings.ToUpper(c.LogLevel) {
 	case "DEBUG", "INFO", "WARN", "WARNING", "ERROR":

@@ -91,6 +91,15 @@ func (c *controller) run(ctx context.Context, cancel context.CancelFunc, sigCh <
 	c.bridge.SetLink(false)
 	c.streamMu.Unlock()
 
+	if addr := c.cfg.Health.Listen; addr != "" {
+		if bound, stop, err := c.serveHealth(addr); err != nil {
+			c.log.Warn("health endpoint: %v; running without it", err)
+		} else {
+			c.log.Info("health endpoint on http://%s/health", bound)
+			defer stop()
+		}
+	}
+
 	opts := hc.Options{Host: c.cfg.Appliance.Host, DeviceID: c.deviceID, Log: c.log}
 	c.link.clientOptions(&opts, true)
 	if wait := time.Until(opts.NotBefore); wait > time.Second {

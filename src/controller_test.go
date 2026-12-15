@@ -153,12 +153,18 @@ type ctlHarness struct {
 
 func startController(t *testing.T, srv *hcfake.Server) *ctlHarness {
 	t.Helper()
+	return startControllerWith(t, srv, newTestBridge(), "")
+}
+
+// startControllerWith runs a controller over b (dry-run or connected to a
+// broker), with extraYAML appended to its config.
+func startControllerWith(t *testing.T, srv *hcfake.Server, b *Bridge, extraYAML string) *ctlHarness {
+	t.Helper()
 	dir := t.TempDir()
-	cfg, err := parseConfig([]byte("appliance:\n  host: " + srv.Host() + "\n  profile: /unused\nstate_dir: " + dir + "\n"))
+	cfg, err := parseConfig([]byte("appliance:\n  host: " + srv.Host() + "\n  profile: /unused\nstate_dir: " + dir + "\n" + extraYAML))
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := newTestBridge()
 	c := newController(cfg, hcfake.Profile(), "0a1b2c3d", b, quietLogger())
 	c.offlineGrace = 50 * time.Millisecond
 	c.evalEvery = 20 * time.Millisecond

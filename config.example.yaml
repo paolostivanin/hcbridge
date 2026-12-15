@@ -30,6 +30,10 @@ mqtt:
 # link:
 #   power_cycle_after: 30m   # HTTP 503 refusals this long turn power_cycle_needed on (min 1m)
 
+# ─── Health endpoint ──────────────────────────────────────────────
+# health:
+#   listen: ":8080"   # read-only GET /health for a monitor (Uptime Kuma etc.); off when unset
+
 # state_dir: /var/lib/hcbridge  # device ID, lock, link episode, device info, liveness file
 
 # ─── Logging ─────────────────────────────────────────────────────
