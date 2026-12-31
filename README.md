@@ -4,7 +4,7 @@
 
 A small single-binary bridge from a Bosch/Siemens/Neff (BSH) hob to MQTT,
 written in Go, speaking the appliance's **local** Home Connect protocol: no
-cloud at runtime, no API quota, no OAuth. Version 2.2.0 (`hcbridge --version`).
+cloud at runtime, no API quota, no OAuth. Version 2.3.0 (`hcbridge --version`).
 
 ## Contents
 
@@ -492,7 +492,7 @@ With `health.listen` set (for example `:8080`), the bridge answers
 `GET /health`:
 
 ```json
-{"status":"ok","version":"2.2.0","mqtt_connected":true,"link_online":true,
+{"status":"ok","version":"2.3.0","mqtt_connected":true,"link_online":true,
  "link_state":"connected","link_since":"2026-12-15T15:06:21Z","power_cycle_needed":false}
 ```
 
