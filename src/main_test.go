@@ -47,6 +47,8 @@ func runMain(args ...string) (code int, stdout, stderr string) {
 func TestMainFlagsAndModes(t *testing.T) {
 	cfgPath, _ := mainConfig(t, "192.0.2.1", "")
 	badProf, _ := mainConfig(t, "192.0.2.1", "")
+	capFile := filepath.Join(t.TempDir(), "capture.jsonl")
+	os.WriteFile(capFile, []byte(`{"t":"2026-12-30T19:00:00Z","seq":1,"kind":"start"}`+"\n"), 0o600)
 	b, _ := os.ReadFile(badProf)
 	os.WriteFile(badProf, []byte(strings.Replace(string(b), "profile: /", "profile: /nonexistent/", 1)), 0o600)
 
@@ -64,6 +66,11 @@ func TestMainFlagsAndModes(t *testing.T) {
 		{"check-config, bad profile", []string{"--config=" + badProf, "--mode=check-config"}, 2, "profile:"},
 		{"unknown mode", []string{"--config=" + cfgPath, "--mode=fly"}, 2, "unknown mode: fly"},
 		{"run without a broker", []string{"--config=" + cfgPath}, 2, "mqtt.host is required"},
+		// capture-report reads a file and needs no config.
+		{"capture-report", []string{"--config=/nonexistent", "--mode=capture-report", "--capture=" + capFile, "--kwh=1.08"}, 0, "power-offs: none"},
+		{"capture-report, no file", []string{"--mode=capture-report"}, 2, "needs --capture"},
+		{"capture-report, bad window", []string{"--mode=capture-report", "--capture=" + capFile, "--window=0s"}, 2, "--window"},
+		{"capture-report, bad kwh", []string{"--mode=capture-report", "--capture=" + capFile, "--kwh=x"}, 1, "--kwh must be"},
 	}
 	for _, tc := range cases {
 		code, out, errOut := runMain(tc.args...)

@@ -428,3 +428,51 @@ func TestResumeBackoffIsCapped(t *testing.T) {
 		t.Fatalf("second dial %s after the first; ResumeBackoff must be capped at BackoffMax", gap)
 	}
 }
+
+// Messages the bridge does not decode (a NOTIFY on another resource, an
+// answer to nothing it asked for, an unknown action) are logged at INFO the
+// first time, across reconnects, with their item keys but never their
+// values; repeats and late answers to its own requests stay at DEBUG.
+func TestUndecodedMessagesAreLoggedOnce(t *testing.T) {
+	srv := newServer(t)
+	h := start(t, srv, nil)
+	h.rec.waitLink(t, hc.LinkConnected, 1)
+	energy := []byte(`{"sID":1,"msgID":5,"resource":"/ce/energy","version":1,"action":"NOTIFY","data":[{"energy":1080,"serialNumber":"SN-SECRET-42"}]}`)
+	srv.SendRaw(energy)
+	srv.SendRaw(energy)
+	srv.Drop()
+	h.rec.waitLink(t, hc.LinkConnected, 2)
+	srv.SendRaw(energy)
+	srv.SendRaw([]byte(`{"sID":1,"msgID":9998,"resource":"/ci/unasked","version":1,"action":"RESPONSE","data":[{"a":1}]}`))
+	srv.SendRaw([]byte(`{"sID":1,"msgID":9997,"resource":"/ro/allMandatoryValues","version":1,"action":"RESPONSE","data":[]}`))
+	srv.SendRaw([]byte(`{"sID":1,"msgID":6,"resource":"/ro/values","version":1,"action":"DELETE","data":[]}`))
+	srv.SendRaw([]byte(`not json`))
+	waitFor(t, 2*time.Second, "the last frame", func() bool { return h.log.has("skipping undecodable message") })
+
+	count := func(prefix, sub string) int {
+		h.log.mu.Lock()
+		defer h.log.mu.Unlock()
+		n := 0
+		for _, l := range h.log.lines {
+			if strings.HasPrefix(l, prefix) && strings.Contains(l, sub) {
+				n++
+			}
+		}
+		return n
+	}
+	if n := count("INFO", "appliance sent NOTIFY /ce/energy (1 items, keys [energy serialNumber]), which the bridge does not decode"); n != 1 {
+		t.Errorf("INFO lines for the first NOTIFY /ce/energy: %d, want 1", n)
+	}
+	if n := count("DEBUG", "appliance sent NOTIFY /ce/energy"); n != 2 {
+		t.Errorf("DEBUG lines for the repeats: %d, want 2", n)
+	}
+	if h.log.has("1080") || h.log.has("SN-SECRET-42") {
+		t.Error("a value of an undecoded message reached the log")
+	}
+	if count("INFO", "RESPONSE /ci/unasked") != 1 || count("INFO", "DELETE /ro/values") != 1 {
+		t.Error("unsolicited answer or unknown action not logged at INFO")
+	}
+	if count("INFO", "/ro/allMandatoryValues") != 0 || count("DEBUG", "unmatched response /ro/allMandatoryValues") != 1 {
+		t.Error("a late answer to the bridge's own request must stay at DEBUG")
+	}
+}

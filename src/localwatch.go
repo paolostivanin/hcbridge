@@ -21,7 +21,7 @@ import (
 // resolved against the profile. It exists to learn what the hob actually
 // sends before mapping it to MQTT.
 
-func runLocalWatch(ctx context.Context, cfg *Config, raw bool, recordPath string, out io.Writer) error {
+func runLocalWatch(ctx context.Context, cfg *Config, raw bool, recordPath, capturePath string, out io.Writer) error {
 	fmt.Fprintln(os.Stderr, "note: local-watch connects to the hob with the service's device ID; "+
 		"stop the service first (the state-dir lock enforces it). Stop with Ctrl-C only.")
 	if cfg.Appliance.Host == "" || cfg.Appliance.Profile == "" {
@@ -48,7 +48,7 @@ func runLocalWatch(ctx context.Context, cfg *Config, raw bool, recordPath string
 		fmt.Fprintf(os.Stderr, "created device ID %s in %s\n", id, dir)
 	}
 
-	w := &watchPrinter{out: out}
+	w := &watchPrinter{out: out, printRaw: raw}
 	// A bridge without MQTT prints [PUB] lines: what the service would publish.
 	w.bridge = NewBridge(cfg, deviceMeta{}, NewLogger("", cfg.LogLevel))
 	w.bridge.out = out
@@ -61,12 +61,20 @@ func runLocalWatch(ctx context.Context, cfg *Config, raw bool, recordPath string
 		w.rec = json.NewEncoder(f)
 	}
 	log := NewLogger("", cfg.LogLevel) // the terminal, never the service's log file
+	if capturePath != "" {
+		c, err := openCapture(capturePath, prof, log)
+		if err != nil {
+			return fmt.Errorf("capture: %w", err)
+		}
+		defer c.close()
+		w.capture = c
+	}
 	// The service's link.json: the first dial keeps the spacing the service
 	// had reached, and both the dials and the link changes are written back,
 	// so a session here ends the service's refusal episode and a refusal here
 	// continues it. No Resume: every state is printed.
 	w.link = openLinkBook(dir, cfg.Link.PowerCycleAfter, log)
-	opts := hc.Options{Host: cfg.Appliance.Host, DeviceID: id, Log: log, Raw: raw}
+	opts := hc.Options{Host: cfg.Appliance.Host, DeviceID: id, Log: log, Raw: raw || capturePath != ""}
 	w.link.clientOptions(&opts, false)
 	client, err := hc.NewClient(opts, prof, w.handle)
 	if err != nil {
@@ -86,11 +94,13 @@ func loadProfileFor(cfg *Config) (*hc.Profile, error) {
 }
 
 type watchPrinter struct {
-	mu     sync.Mutex
-	out    io.Writer
-	rec    *json.Encoder
-	bridge *Bridge   // dry run; nil in tests that only check the raw lines
-	link   *linkBook // nil in tests that only check the raw lines
+	mu       sync.Mutex
+	out      io.Writer
+	rec      *json.Encoder
+	printRaw bool           // --raw: print every decrypted frame
+	capture  *captureWriter // --capture; nil when off
+	bridge   *Bridge        // dry run; nil in tests that only check the raw lines
+	link     *linkBook      // nil in tests that only check the raw lines
 }
 
 func (w *watchPrinter) line(tag, format string, args ...any) {
@@ -134,6 +144,9 @@ func (w *watchPrinter) handle(ev hc.Event) {
 			w.line("LINK", "%s", l.State)
 		}
 		w.record(recEntry{Kind: "link", Link: string(l.State)})
+		if w.capture != nil {
+			w.capture.link(l)
+		}
 		if w.link != nil {
 			w.link.record(l, time.Now())
 		}
@@ -186,7 +199,12 @@ func (w *watchPrinter) handle(ev hc.Event) {
 			w.bridge.ApplyDescriptions(ev.Changes)
 		}
 	case hc.EvRaw:
-		w.line("RAW", "%s %s", ev.Raw.Dir, ev.Raw.Plain)
+		if w.capture != nil && ev.Raw.Dir == "rx" {
+			w.capture.frame(ev.Raw.Plain)
+		}
+		if w.printRaw {
+			w.line("RAW", "%s %s", ev.Raw.Dir, ev.Raw.Plain)
+		}
 	}
 }
 

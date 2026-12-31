@@ -705,9 +705,21 @@ func (b *Bridge) ApplyValues(vals []hc.Value, snapshot bool) {
 // Some values only ever come this way: the carbon filter saturation, for
 // one, is not readable while the hob is off and shows up as the value of
 // the access change at power-on.
+//
+// An access change for a UID the profile does not name is logged once, like
+// an unknown pushed value: it may carry a value too (214 of the 455 access
+// changes in the 2026-11-09 recording did, none for an unknown UID).
 func (b *Bridge) ApplyDescriptions(ds []hc.Description) {
 	for _, d := range ds {
-		if d.Value == nil || d.Name == "" {
+		if d.Name == "" {
+			if d.Value != nil {
+				b.logUnmapped(fmt.Sprintf("uid %d", d.UID), string(d.Value.Raw), false)
+			} else {
+				b.logUnmapped(fmt.Sprintf("uid %d (access change, no value)", d.UID), "access="+d.Access, false)
+			}
+			continue
+		}
+		if d.Value == nil {
 			continue
 		}
 		if d.Value.V == nil && d.Value.Symbol == "" {

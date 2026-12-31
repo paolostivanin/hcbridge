@@ -36,7 +36,7 @@ func TestLocalWatchAgainstFake(t *testing.T) {
 	out := &syncBuffer{}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- runLocalWatch(ctx, cfg, false, record, out) }()
+	go func() { done <- runLocalWatch(ctx, cfg, false, record, "", out) }()
 
 	if !waitFor(t, 5*time.Second, func() bool { return strings.Contains(out.String(), "=== snapshot") }) {
 		t.Fatalf("no snapshot:\n%s", out)
@@ -47,7 +47,7 @@ func TestLocalWatchAgainstFake(t *testing.T) {
 	}
 
 	// A second local client must be refused while this one runs.
-	if err := runLocalWatch(context.Background(), cfg, false, "", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "locked") {
+	if err := runLocalWatch(context.Background(), cfg, false, "", "", &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "locked") {
 		t.Fatalf("second local-watch: %v", err)
 	}
 
@@ -117,7 +117,7 @@ func TestLocalWatchSharesTheLinkRecord(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	start := time.Now()
-	go func() { done <- runLocalWatch(ctx, cfg, false, "", out) }()
+	go func() { done <- runLocalWatch(ctx, cfg, false, "", "", out) }()
 	if !waitFor(t, 5*time.Second, func() bool { return strings.Contains(out.String(), "=== snapshot") }) {
 		t.Fatalf("no snapshot:\n%s", out)
 	}

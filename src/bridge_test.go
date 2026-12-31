@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"log"
 	"strings"
 	"testing"
 	"time"
@@ -573,5 +575,32 @@ func TestOnlyRemovedTopicsGetAnEmptyRetainedPayload(t *testing.T) {
 	}
 	if emptied != len(allowed) {
 		t.Errorf("%d removed topics emptied, want %d", emptied, len(allowed))
+	}
+}
+
+// Values also arrive inside access changes: an unknown UID there is logged
+// once, like a pushed one, and so is one that comes without a value.
+func TestUnknownUIDsInAccessChangesAreLogged(t *testing.T) {
+	b := newTestBridge()
+	buf := &syncBuffer{}
+	b.log = &Logger{level: lvlInfo, std: log.New(buf, "", 0)}
+	avail := true
+	for range 2 {
+		b.ApplyDescriptions([]hc.Description{
+			{UID: 77777, Access: "read", Available: &avail, Value: &hc.Value{UID: 77777, Raw: json.RawMessage("1080"), V: 1080.0}},
+			{UID: 77778, Access: "read"},
+		})
+	}
+	got := buf.String()
+	for _, want := range []string{
+		"unmapped key uid 77777 = 1080 (logged once)",
+		"unmapped key uid 77778 (access change, no value) = access=read (logged once)",
+	} {
+		if strings.Count(got, want) != 1 {
+			t.Errorf("log has %q %d times, want once:\n%s", want, strings.Count(got, want), got)
+		}
+	}
+	if len(b.lastPub) != 0 {
+		t.Errorf("published %v", b.lastPub)
 	}
 }

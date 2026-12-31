@@ -215,28 +215,28 @@ func TestLocalWatchFailures(t *testing.T) {
 	cfg := localTestConfig(t, "192.0.2.1")
 	noHost := *cfg
 	noHost.Appliance.Host = ""
-	if err := runLocalWatch(context.Background(), &noHost, false, "", &syncBuffer{}); err == nil || !strings.Contains(err.Error(), "required") {
+	if err := runLocalWatch(context.Background(), &noHost, false, "", "", &syncBuffer{}); err == nil || !strings.Contains(err.Error(), "required") {
 		t.Errorf("no host: %v", err)
 	}
 	badProf := *cfg
 	badProf.Appliance.Profile = filepath.Join(t.TempDir(), "missing")
-	if err := runLocalWatch(context.Background(), &badProf, false, "", &syncBuffer{}); err == nil {
+	if err := runLocalWatch(context.Background(), &badProf, false, "", "", &syncBuffer{}); err == nil {
 		t.Error("missing profile accepted")
 	}
-	if err := runLocalWatch(context.Background(), cfg, false, t.TempDir(), &syncBuffer{}); err == nil {
+	if err := runLocalWatch(context.Background(), cfg, false, t.TempDir(), "", &syncBuffer{}); err == nil {
 		t.Error("a directory accepted as the recording file")
 	}
 	file := filepath.Join(t.TempDir(), "file")
 	os.WriteFile(file, nil, 0o600)
 	badDir := *cfg
 	badDir.StateDirectory = filepath.Join(file, "state")
-	if err := runLocalWatch(context.Background(), &badDir, false, "", &syncBuffer{}); err == nil {
+	if err := runLocalWatch(context.Background(), &badDir, false, "", "", &syncBuffer{}); err == nil {
 		t.Error("unusable state dir accepted")
 	}
 	badID := localTestConfig(t, "192.0.2.1")
 	os.MkdirAll(badID.StateDir(), 0o700)
 	os.WriteFile(filepath.Join(badID.StateDir(), "device_id"), []byte("nope\n"), 0o600)
-	if err := runLocalWatch(context.Background(), badID, false, "", &syncBuffer{}); err == nil {
+	if err := runLocalWatch(context.Background(), badID, false, "", "", &syncBuffer{}); err == nil {
 		t.Error("damaged device ID accepted")
 	}
 }
@@ -245,7 +245,7 @@ func TestLocalWatchFailures(t *testing.T) {
 // changes for UIDs the profile does not name.
 func TestLocalWatchPrintsLinkErrorsRawFramesAndDescriptions(t *testing.T) {
 	out := &syncBuffer{}
-	w := &watchPrinter{out: out}
+	w := &watchPrinter{out: out, printRaw: true}
 	w.handle(hc.Event{Kind: hc.EvLink, Link: hc.LinkStatus{State: hc.LinkRefused, Err: errors.New("HTTP 503")}})
 	w.handle(hc.Event{Kind: hc.EvRaw, Raw: &hc.RawFrame{Dir: "rx", Plain: []byte(`{"action":"NOTIFY"}`)}})
 	avail := true

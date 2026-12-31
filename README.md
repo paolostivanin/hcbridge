@@ -11,6 +11,7 @@ cloud at runtime, no API quota, no OAuth. Version 2.2.0 (`hcbridge --version`).
 1. [Overview](#1-overview)
 2. [How it works](#2-how-it-works)
 3. [Home Assistant entities](#3-home-assistant-entities)
+   - [3.1 The energy display](#31-the-energy-display)
 4. [Known issue: the hob refuses local connections (HTTP 503)](#4-known-issue-the-hob-refuses-local-connections-http-503)
 5. [Installation](#5-installation)
    - [5.1 Network](#51-network)
@@ -132,8 +133,101 @@ connection and appliance connected entities, plus the entities 1.x had
 (alarm clock, remaining program time, focused zone power, focused "zones
 joined", remote start allowed).
 
-Not available over the local protocol either: the energy the hob shows on its
-display (the profile only has the setting that turns that display on or off).
+Not published: the energy the hob displays after it is switched off. As far as
+can be checked, the hob does not send it over the local protocol (see
+[3.1](#31-the-energy-display)).
+
+### 3.1 The energy display
+
+With the display turned on in the hob's basic settings, the hob shows the
+energy used between switching it on and off for 10 seconds after it is
+switched off, e.g. `1.08 kWh`. hcbridge does not publish that figure, and it
+does not estimate one from power levels and time: an estimate would not be the
+hob's figure.
+
+What has been checked (December 2026, appliance software 1.332, network module
+2.17.1.13549):
+- **The profile.** The device description (version 1, revision 14) has 340
+  UIDs, and the feature mapping names every one. The only energy entry is the
+  setting `Cooking.Hob.Setting.EnergyConsumptionIndication` (uid 4354,
+  `IndicationOff` / `IndicationOn`). There is no energy status, and the profile
+  uses no energy content type at all.
+- **What the hob sends.** A 15.6 h recording (2026-11-09) with the display on
+  covered five switch-offs, two of them after real cooking. From 2 s before to
+  10 s after each one, the hob pushed only keys it also reports at other
+  times: the power, operation and zone states, the programs, the zones' last
+  levels, elapsed and remaining time, progress, the stopwatch (always 0), the
+  alarm clock, the fan's after-run and the panel lock. No UID outside the
+  profile appeared, either in the values or in any of the 455 access changes
+  (214 of which carried a value). Seven weeks of the service's log (from
+  2026-11-10) have no `unmapped key uid ...` line, so the hob pushed no value
+  for a UID the profile does not name. That log did not cover access changes;
+  it does now.
+- **What the hob offers.** Its local server advertises only the services
+  `ci`, `ei`, `ni` and `ro`.
+- **Other hobs.** Two other hob profiles also list only the setting: a Siemens
+  EX851LYV5E (in homeconnect_direct's test fixtures) and a Siemens EX97BNVV6E
+  (Home Connect Local issue #434). So does Kessel's catalogue of hob keys. BSH
+  appliances do have energy keys (`BSH.Common.Status.Program.Last.Energy.Consumed`,
+  uid 628, and `...Program.All.Energy.Consumed`, uid 627, in Wh), but only
+  washers and washer-dryers are known to report them. The Home Connect app
+  shows energy figures for washing appliances and dishwashers, not for hobs.
+- **The hardware.** Hobs without Home Connect have the same display, so the
+  hob's own control electronics work the figure out. The network module (COM1:
+  an STM32F415 running BSH firmware, which is not published) talks to those
+  electronics over the internal D-Bus. Community work on hob buses has decoded
+  power levels, but no energy value.
+
+Not ruled out by those checks: something sent outside `/ro/values` and
+`/ro/descriptionChange`, or in a field the parser does not read. The
+recordings did not include such messages, and the bridge used to log them only
+at DEBUG. It now logs the first of each kind at INFO (`appliance sent ...,
+which the bridge does not decode`), and the diagnostic capture records them in
+full.
+
+**Testing it on your hob.** The capture runs inside the service, on its one
+session, so no second client talks to the hob:
+1. Turn the capture on in the config and restart the service (one clean close
+   and reconnect). The log says `diagnostic capture on`. Keep the file in the
+   state directory: the systemd unit lets the bridge write nowhere else except
+   its log directory.
+   ```yaml
+   diagnostics:
+     capture: /var/lib/hcbridge/capture.jsonl
+   ```
+2. Cook as usual for at least 15 minutes, so the reading is well above
+   0.1 kWh, and switch the hob off with the main switch. During the 10 s, note
+   the kWh shown and the time (a phone photo of the display records both).
+3. Repeat for two more sessions with different readings (cook for a different
+   time or at a different level). One reading can match a number by chance;
+   the same field matching three different readings cannot.
+4. Run the report once for each reading:
+   ```sh
+   hcbridge --mode=capture-report --capture=/var/lib/hcbridge/capture.jsonl --kwh=1.08
+   ```
+   It lists the messages the bridge does not decode, the fields it does not
+   read, the UIDs outside the profile, and every frame from 2 s before to 30 s
+   after each switch-off (`!` marks the ones the bridge drops). It also lists
+   every number that would show as the reading in kWh, 0.1 kWh, 10 Wh, Wh,
+   0.1 Wh, kJ or J. It is not known whether the display rounds or cuts digits
+   off, so both count: for 1.08, anything from 1.075 up to, not including,
+   1.09 kWh. A `*` marks numbers from 2 s before to 30 s after a switch-off.
+5. Remove the `diagnostics` block and restart.
+
+What the result means:
+- **The same field matches the reading after every switch-off:** the hob does
+  send the energy, and the last-session and lifetime energy sensors can be
+  built on that field. Keep the capture.
+- **Something is flagged but nothing matches:** read the flagged messages
+  before concluding anything. The figure could be in a unit or format the
+  search does not try.
+- **Nothing is flagged and nothing matches** (the expected outcome): the local
+  protocol does not carry the figure. The cloud gets its data from the same
+  network module, so it very likely lacks it too; whether the figure ever
+  reaches the module internally cannot be seen from outside. That could change
+  with a firmware update that adds a key (run `check-config` after an update),
+  or by tapping the hob's internal bus, which means opening a 7.4 kW appliance
+  and is out of scope here.
 
 ## 4. Known issue: the hob refuses local connections (HTTP 503)
 
@@ -291,6 +385,7 @@ version, then "connected to ... appliance <version>, network module
 | `mqtt.tls`, `mqtt.ca_file` | `false`, - | TLS 1.2+ to the broker; CA for its certificate |
 | `link.power_cycle_after` | `30m` (min `1m`) | HTTP 503 refusals with no session in between before `power_cycle_needed` turns on |
 | `health.listen` | - (off) | `[host]:port` of the read-only `GET /health` endpoint, e.g. `:8080` (see [8.3](#83-health-endpoint)) |
+| `diagnostics.capture` | - (off) | file that receives every frame the hob sends, before any filtering, identity fields redacted (see [3.1](#31-the-energy-display)) |
 | `state_dir` | `/var/lib/hcbridge` | device ID, lock, link episode, device info, liveness file |
 | `logfile` | stdout | log file (rotated); empty logs to stdout |
 | `log_level` | `INFO` | `DEBUG`, `INFO`, `WARN` or `ERROR` |
@@ -331,10 +426,17 @@ Update anything in HA that used the removed entities
   prints every pushed value (`[VAL]`), access change (`[DESC]`), link change
   (`[LINK]`) and what run mode would publish (`[PUB]`). `--raw` adds the
   decrypted frames; `--record=<file>` appends the values as JSON lines
-  (never the key or the device info). It takes the same lock as the service,
+  (never the key or the device info); `--capture=<file>` appends every frame
+  from the hob to a diagnostic capture, like `diagnostics.capture` in run mode. It takes the same lock as the service,
   so the two cannot run at once, and shares its `link.json`: the first dial
   keeps the spacing the service had reached (up to 5 min while the hob was
   refusing), and a session it gets clears the service's refusal episode.
+- `capture-report` - summarize a diagnostic capture (`--capture=<file>`):
+  messages and fields the bridge drops, UIDs outside the profile, the frames
+  around each switch-off, and, with `--kwh=<as displayed>`, every number that
+  could encode that energy (`--window`, default 30 s, sets how long after a
+  switch-off to look). Needs no config and no network. See
+  [3.1](#31-the-energy-display).
 - `--version` - print version, VCS revision and toolchain.
 
 ### 8.2 Resilience
@@ -519,6 +621,8 @@ There are no command topics.
 │   ├── mapping.go                feature names to topic suffixes, value labels
 │   ├── discovery.go              Home Assistant discovery entities
 │   ├── localwatch.go             --mode=local-watch and the profile summary
+│   ├── capture.go                diagnostics.capture / --capture: every frame from the hob, redacted
+│   ├── capture_report.go         --mode=capture-report
 │   ├── log.go, util.go, version.go
 │   └── internal/homeconnect/     the local protocol
 │       ├── crypto.go             AES-CBC + HMAC frame codec
@@ -567,6 +671,13 @@ staticcheck, govulncheck, and the end-to-end test in a second job.
   `homeconnect/<slug>/#` and `homeassistant/+/hcbridge_<slug>/#`.
 - The MQTT client ID defaults to `hcbridge-<hostname>`; it must be unique per
   running bridge because the session is persistent.
+- The diagnostic capture (`diagnostics.capture`, `--capture`) holds every
+  frame the hob sends. The values of identity fields (serial number, MAC,
+  device IDs, addresses, SSIDs, authentication data) are redacted, and the key
+  is never in a frame, but the capture shows when the hob was used. It is
+  written with mode 0600: delete it when you are done. The redaction goes by
+  field name and has not been checked against this hob's real replies, so skim
+  a capture before sharing it.
 - `health.listen` opens a plain-HTTP, unauthenticated, read-only endpoint
   that shows only the version and the connection states. `:port` listens on
   every interface; give a host address to narrow it.

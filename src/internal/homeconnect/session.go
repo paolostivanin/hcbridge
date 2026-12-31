@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -194,10 +196,13 @@ func (s *session) dispatch(m *Message) {
 		ch := s.pending[m.MsgID]
 		delete(s.pending, m.MsgID)
 		s.mu.Unlock()
-		if ch != nil {
+		switch {
+		case ch != nil:
 			ch <- m
-		} else {
-			s.c.log.Debug("unmatched response %s msgID %d", m.Resource, m.MsgID)
+		case requested[m.Resource]:
+			s.c.log.Debug("unmatched response %s msgID %d", m.Resource, m.MsgID) // late: its request timed out
+		default:
+			s.undecoded(m) // an answer to nothing the bridge asks for
 		}
 	case ActionNotify:
 		switch m.Resource {
@@ -206,7 +211,7 @@ func (s *session) dispatch(m *Message) {
 		case "/ro/descriptionChange":
 			s.emitDescriptions(m)
 		default:
-			s.c.log.Debug("notify %s (%d items)", m.Resource, len(m.Data))
+			s.undecoded(m)
 		}
 	case ActionPost, ActionGet:
 		if m.Resource == "/ei/initialValues" {
@@ -220,8 +225,53 @@ func (s *session) dispatch(m *Message) {
 		// Read-only: requests from the appliance are never answered.
 		s.c.log.Info("appliance sent %s %s; not answering (read-only)", m.Action, m.Resource)
 	default:
-		s.c.log.Debug("unknown action %q on %s", m.Action, m.Resource)
+		s.undecoded(m)
 	}
+}
+
+// requested lists the resources whose answers the bridge expects: the ones
+// it requests, and /ro/values, whose values dispatch decodes either way.
+var requested = map[string]bool{
+	"/ci/services": true, "/ci/authentication": true, "/ci/info": true, "/iz/info": true,
+	"/ni/info": true, "/ro/allDescriptionChanges": true, "/ro/allMandatoryValues": true,
+	"/ro/values": true,
+}
+
+// undecoded reports a message the bridge has no use for: a NOTIFY on a
+// resource other than /ro/values and /ro/descriptionChange, an answer to a
+// request the bridge never makes, or an action it does not know. The first of each kind is logged at INFO, so a firmware
+// that sends something new (the energy the hob displays at power-off, say)
+// shows up in a plain log; the content itself is only in the diagnostic
+// capture, which redacts identity fields. The log names the item keys, never
+// their values.
+func (s *session) undecoded(m *Message) {
+	what := fmt.Sprintf("%s %s", m.Action, m.Resource)
+	if s.c.firstSighting(what) {
+		s.c.log.Info("appliance sent %s (%d items, keys %s), which the bridge does not decode; logged once (diagnostics.capture records the content)",
+			what, len(m.Data), itemKeys(m.Data))
+		return
+	}
+	s.c.log.Debug("appliance sent %s (%d items)", what, len(m.Data))
+}
+
+// itemKeys lists the distinct top-level keys of the data items, sorted.
+func itemKeys(data []json.RawMessage) string {
+	seen := map[string]bool{}
+	for _, raw := range data {
+		var obj map[string]json.RawMessage
+		if json.Unmarshal(raw, &obj) != nil {
+			continue
+		}
+		for k := range obj {
+			seen[k] = true
+		}
+	}
+	keys := make([]string, 0, len(seen))
+	for k := range seen {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return "[" + strings.Join(keys, " ") + "]"
 }
 
 func (s *session) emitValues(m *Message, snapshot bool) {

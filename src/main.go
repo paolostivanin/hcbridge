@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 )
 
 func main() {
@@ -21,9 +22,12 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("hcbridge", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	configPath := fs.String("config", "/etc/hcbridge/config.yaml", "Path to config file")
-	mode := fs.String("mode", "run", "Mode: run | check-config | local-watch")
+	mode := fs.String("mode", "run", "Mode: run | check-config | local-watch | capture-report")
 	raw := fs.Bool("raw", false, "local-watch: also print every decrypted frame")
 	record := fs.String("record", "", "local-watch: append the received values as JSON lines to this file")
+	capturePath := fs.String("capture", "", "local-watch: append every frame from the hob to this diagnostic capture; capture-report: the capture to read")
+	kwh := fs.String("kwh", "", "capture-report: the energy the hob displayed after a power-off, as shown (e.g. 1.08)")
+	window := fs.Duration("window", 30*time.Second, "capture-report: how long after each power-off to show and search")
 	showVersion := fs.Bool("version", false, "Print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -34,6 +38,22 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 
 	if *showVersion {
 		fmt.Fprintln(stdout, buildString())
+		return 0
+	}
+	if *mode == "capture-report" {
+		// Reads a file: no config, no profile, no network.
+		if *capturePath == "" {
+			fmt.Fprintln(stderr, "capture-report needs --capture=<file>")
+			return 2
+		}
+		if *window <= 0 {
+			fmt.Fprintln(stderr, "--window must be positive")
+			return 2
+		}
+		if err := runCaptureReport(*capturePath, *kwh, *window, stdout); err != nil {
+			fmt.Fprintf(stderr, "capture-report: %v\n", err)
+			return 1
+		}
 		return 0
 	}
 
@@ -57,7 +77,7 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 	case "local-watch":
 		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer cancel()
-		if err := runLocalWatch(ctx, cfg, *raw, *record, stdout); err != nil {
+		if err := runLocalWatch(ctx, cfg, *raw, *record, *capturePath, stdout); err != nil {
 			fmt.Fprintf(stderr, "local-watch: %v\n", err)
 			return 1
 		}

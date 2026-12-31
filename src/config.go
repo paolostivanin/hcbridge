@@ -49,6 +49,13 @@ type Config struct {
 		Listen string `yaml:"listen"`
 	} `yaml:"health"`
 
+	Diagnostics struct {
+		// Capture: file that receives every decrypted frame the hob sends,
+		// before any filtering, as JSON lines (identity fields redacted).
+		// Empty (the default) captures nothing. See README 3.1.
+		Capture string `yaml:"capture"`
+	} `yaml:"diagnostics"`
+
 	StateDirectory string `yaml:"state_dir"`
 
 	Logfile  string `yaml:"logfile"`

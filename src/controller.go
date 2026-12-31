@@ -39,6 +39,8 @@ type controller struct {
 	// waits on MQTT.
 	link *linkBook
 
+	capture *captureWriter // diagnostics.capture; nil when off
+
 	// streamMu likewise covers each availability decision and its publish.
 	streamMu      sync.Mutex
 	streamUp      bool
@@ -101,6 +103,18 @@ func (c *controller) run(ctx context.Context, cancel context.CancelFunc, sigCh <
 	}
 
 	opts := hc.Options{Host: c.cfg.Appliance.Host, DeviceID: c.deviceID, Log: c.log}
+	if path := c.cfg.Diagnostics.Capture; path != "" {
+		// The same session, not a second client: the hob's frames are
+		// copied as they arrive.
+		if w, err := openCapture(path, c.prof, c.log); err != nil {
+			c.log.Warn("diagnostic capture: %v; running without it", err)
+		} else {
+			c.log.Info("diagnostic capture on: every frame from the hob goes to %s (up to %d MB)", path, maxCaptureBytes>>20)
+			c.capture = w
+			opts.Raw = true
+			defer w.close() // after Run's last event: deferred before it returns
+		}
+	}
 	c.link.clientOptions(&opts, true)
 	if wait := time.Until(opts.NotBefore); wait > time.Second {
 		c.log.Info("first dial in %s, spaced from the previous one", wait.Round(time.Second))
@@ -166,9 +180,16 @@ func (c *controller) handle(ev hc.Event) {
 	case hc.EvDescription:
 		c.bridge.ApplyDescriptions(ev.Changes)
 	case hc.EvLink:
+		if c.capture != nil {
+			c.capture.link(ev.Link)
+		}
 		c.onLink(ev.Link)
 	case hc.EvInfo:
 		c.onInfo(ev.Info)
+	case hc.EvRaw:
+		if c.capture != nil && ev.Raw.Dir == "rx" {
+			c.capture.frame(ev.Raw.Plain)
+		}
 	}
 }
 

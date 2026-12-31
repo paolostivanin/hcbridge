@@ -34,6 +34,14 @@ mqtt:
 # health:
 #   listen: ":8080"   # read-only GET /health for a monitor (Uptime Kuma etc.); off when unset
 
+# ─── Diagnostics ──────────────────────────────────────────────────
+# capture: every frame the hob sends, before any filtering, as JSON lines
+#   (identity fields redacted, mode 0600, stops at 64 MB). Off when unset.
+#   Read it with  hcbridge --mode=capture-report --capture=<file> --kwh=<shown>
+#   (README 3.1). It records when the hob is used: turn it off afterwards.
+# diagnostics:
+#   capture: /var/lib/hcbridge/capture.jsonl
+
 # state_dir: /var/lib/hcbridge  # device ID, lock, link episode, device info, liveness file
 
 # ─── Logging ─────────────────────────────────────────────────────

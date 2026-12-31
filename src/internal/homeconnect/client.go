@@ -60,7 +60,8 @@ type Options struct {
 	// reporting "connecting", so retries in the same state stay silent and
 	// Since keeps marking the start of the episode.
 	Resume LinkStatus
-	// Raw emits EvRaw events with every decrypted frame (local-watch).
+	// Raw emits an EvRaw event with every decrypted frame, ahead of what
+	// the frame decodes to (local-watch --raw, the diagnostic capture).
 	Raw bool
 
 	netDial func(ctx context.Context, network, addr string) (net.Conn, error) // tests
@@ -171,8 +172,24 @@ type Client struct {
 
 	events     chan Event
 	link       LinkStatus
-	lastLogged time.Time // last "still <state>" summary
+	lastLogged time.Time       // last "still <state>" summary
+	sighted    map[string]bool // undecoded message kinds already logged at INFO
 	mu         sync.Mutex
+}
+
+// firstSighting reports whether what is new for this process (across
+// sessions: a reconnect does not log the same thing again).
+func (c *Client) firstSighting(what string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.sighted[what] {
+		return false
+	}
+	if c.sighted == nil {
+		c.sighted = map[string]bool{}
+	}
+	c.sighted[what] = true
+	return true
 }
 
 // closeWait bounds each half of the WebSocket Close handshake: sending our
