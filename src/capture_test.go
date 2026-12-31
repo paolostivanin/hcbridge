@@ -411,7 +411,8 @@ func TestCaptureAndReportOddShapes(t *testing.T) {
 	for _, want := range []string{
 		`NOTIFY /ro/values: message field "extra"`,
 		`NOTIFY /ro/descriptionChange: item field "stepSize"`,
-		"uid 77777: 2 times in NOTIFY /ro/values, 20:00:02 to 20:00:02, values 2\n",
+		// The report shows local times: CI runs in UTC.
+		"uid 77777: 2 times in NOTIFY /ro/values, " + clock(base.Add(2*time.Second)) + " to " + clock(base.Add(2*time.Second)) + ", values 2\n",
 		"(no action or resource)   <-- not decoded by the bridge",
 		"NOTIFY /ce/summary data[0].kwh = 1.08 as kWh, 2s after the power-off",
 		"xxx...",
@@ -444,8 +445,15 @@ func TestItemNameEdgeCases(t *testing.T) {
 	}
 }
 
-// energyCapture holds one switch-off at 20:00:00 local test time and an
-// energy frame offset from it.
+// testOff is the switch-off in energyCapture.
+var testOff = time.Date(2026, 12, 30, 19, 0, 0, 0, time.UTC)
+
+// clock is a time as the report prints it: local, like the phone photo of
+// the display it is compared with.
+func clock(t time.Time) string { return t.Local().Format("15:04:05") }
+
+// energyCapture holds one switch-off at testOff and an energy frame offset
+// from it.
 func energyCapture(t *testing.T, offset time.Duration, wh string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "capture.jsonl")
@@ -453,8 +461,7 @@ func energyCapture(t *testing.T, offset time.Duration, wh string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	off := time.Date(2026, 12, 30, 19, 0, 0, 0, time.UTC)
-	at := func(d time.Duration) { w.now = func() time.Time { return off.Add(d) } }
+	at := func(d time.Duration) { w.now = func() time.Time { return testOff.Add(d) } }
 	at(-10 * time.Minute)
 	w.frame([]byte(`{"resource":"/ro/values","action":"NOTIFY","data":[{"uid":531,"value":2}]}`))
 	frames := map[time.Duration]string{
@@ -504,7 +511,8 @@ func TestCaptureReportFlagsValuesJustBeforeTheSwitchOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := out.String()
-	for _, want := range []string{"* 19:59:59.900  NOTIFY /ce/energy data[0].energy = 1080 as Wh, 100ms before the power-off at 20:00:00",
+	early := testOff.Add(-100 * time.Millisecond).Local().Format("15:04:05.000")
+	for _, want := range []string{"* " + early + "  NOTIFY /ce/energy data[0].energy = 1080 as Wh, 100ms before the power-off at " + clock(testOff),
 		"1 number(s) at a switch-off match"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("report lacks %q\n%s", want, got)
